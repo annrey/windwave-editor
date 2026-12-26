@@ -29,7 +29,7 @@ pub use adapter::{EntitySnapshot, RollbackOperation};
 pub use ai_resident::{
     apply_sandbox_to_world, push_resident_scene_index_summaries,
     run_ai_resident_slice01_bevy_smoke, spawn_ai_resident_slice01, AiResidentClock,
-    AiResidentPlugin, GuardPatrolPath, ResidentAgent, ResidentBehaviorState,
+    AiResidentPlugin, AiResidentRuntime, GuardPatrolPath, ResidentAgent, ResidentBehaviorState,
 };
 pub use command_processor::{CommandHistory, CommandProcessorPlugin, PendingCommands};
 pub use llm_runtime_agent::{

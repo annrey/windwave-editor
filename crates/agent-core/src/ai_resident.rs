@@ -244,6 +244,7 @@ pub struct AiResidentSandbox {
     pub active_templates: BTreeMap<String, ActionTemplateId>,
     pub agent_events: Vec<String>,
     entry_counter: u64,
+    receipts: Vec<(String, AdjudicationOutcome, bool)>,
 }
 
 impl AiResidentSandbox {
@@ -278,6 +279,7 @@ impl AiResidentSandbox {
             active_templates: BTreeMap::new(),
             agent_events: Vec::new(),
             entry_counter: 0,
+            receipts: Vec::new(),
         })
     }
 
@@ -317,6 +319,7 @@ impl AiResidentSandbox {
         self.clock = WorldClock::frozen_at(wall_time);
         self.clock.tick = tick;
         self.clock.sim_time_ms = sim_time_ms;
+        self.invalidate_inactive_templates();
     }
 
     /// Convenience for Bevy / callers that should not depend on chrono directly.
@@ -338,12 +341,26 @@ impl AiResidentSandbox {
             .schedules
             .get(agent_id)
             .ok_or_else(|| AiResidentError::MissingSchedule(agent_id.into()))?;
+        let decision = schedule.decision_at(&self.clock.timestamp());
+        let active_template = self
+            .active_templates
+            .get(agent_id)
+            .copied()
+            .filter(|template| {
+                profile.allows_template(*template)
+                    && matches!(
+                        self.permission_engine.decide_for_plan(template.risk()),
+                        PermissionRequirement::AutoApproved
+                    )
+                    && ((!decision.is_active && *template == profile.fallback_behavior)
+                        || (decision.is_active && decision.allows(template.as_str())))
+            });
         Ok(ResidentObservation {
             agent_id: agent_id.into(),
             role: profile.role,
             zone_id: profile.zone_id.clone(),
-            schedule: schedule.decision_at(&self.clock.timestamp()),
-            active_template: self.active_templates.get(agent_id).copied(),
+            schedule: decision,
+            active_template,
         })
     }
 
@@ -372,8 +389,8 @@ impl AiResidentSandbox {
         let template = decision
             .allowed_actions
             .iter()
-            .find_map(|action| ActionTemplateId::parse(action))
-            .filter(|template| profile.allows_template(*template))
+            .filter_map(|action| ActionTemplateId::parse(action))
+            .find(|template| profile.allows_template(*template))
             .unwrap_or(profile.fallback_behavior);
 
         Ok(ResidentIntent {
@@ -413,6 +430,18 @@ impl AiResidentSandbox {
 
         let is_idle_fallback = intent.template == profile.fallback_behavior;
         if !decision.is_active && is_idle_fallback {
+            if !matches!(
+                self.permission_engine
+                    .decide_for_plan(intent.template.risk()),
+                PermissionRequirement::AutoApproved
+            ) {
+                let outcome = AdjudicationOutcome::Denied {
+                    template: intent.template,
+                    reason: "fallback not authorized by permission policy".into(),
+                };
+                self.record_outcome(&intent.agent_id, &outcome, tick);
+                return Ok(outcome);
+            }
             let outcome = AdjudicationOutcome::Fallback {
                 template: intent.template,
                 reason: "outside schedule window; applying fallback_behavior".into(),
@@ -483,6 +512,37 @@ impl AiResidentSandbox {
         }
     }
 
+    /// Remove actions no longer valid at the current authoritative clock/policy.
+    pub fn invalidate_inactive_templates(&mut self) {
+        let invalid: Vec<_> = self
+            .active_templates
+            .keys()
+            .filter(|agent_id| {
+                !self
+                    .observe(agent_id)
+                    .is_ok_and(|observation| observation.active_template.is_some())
+            })
+            .cloned()
+            .collect();
+        for agent_id in invalid {
+            self.active_templates.remove(&agent_id);
+        }
+    }
+
+    /// Reconcile a changed clock or policy without overwriting a valid explicit
+    /// action. All new actions must pass adjudication; views never infer approval.
+    pub fn reconcile_schedule(&mut self) -> Result<(), AiResidentError> {
+        self.invalidate_inactive_templates();
+        let ids: Vec<_> = self.profiles.keys().cloned().collect();
+        for agent_id in ids {
+            if self.observe(&agent_id)?.active_template.is_none() {
+                let intent = self.schedule_driven_intent(&agent_id)?;
+                self.adjudicate(&intent)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Run one schedule-driven tick for every resident.
     pub fn tick_all_schedule_driven(
         &mut self,
@@ -542,7 +602,44 @@ impl AiResidentSandbox {
             .scene_index_observations()
             .iter()
             .any(|line| line.starts_with("agent_id="));
-        let passed = has_schedule && has_agent_obs && !self.agent_events.is_empty();
+        let has_receipt =
+            |agent_id: &str, template: ActionTemplateId, allowed: bool, active: bool| {
+                self.receipts
+                    .iter()
+                    .any(|(actor, outcome, schedule_active)| {
+                        actor == agent_id
+                            && *schedule_active == active
+                            && match outcome {
+                                AdjudicationOutcome::Allowed { template: t, .. } => {
+                                    allowed && *t == template
+                                }
+                                AdjudicationOutcome::Denied { template: t, .. } => {
+                                    !allowed && *t == template
+                                }
+                                AdjudicationOutcome::Fallback { .. } => false,
+                            }
+                    })
+            };
+        let passed = has_schedule
+            && has_agent_obs
+            && has_receipt("merchant_01", ActionTemplateId::QuotePrice, true, true)
+            && has_receipt("merchant_01", ActionTemplateId::QuotePrice, false, false)
+            && has_receipt("guard_01", ActionTemplateId::PatrolWaypoint, true, true)
+            && has_receipt("guard_01", ActionTemplateId::PatrolWaypoint, false, false)
+            && has_receipt("merchant_01", ActionTemplateId::PatrolWaypoint, false, true)
+            && self.receipts.iter().any(|(actor, outcome, active)| {
+                actor == "guard_01"
+                    && !active
+                    && matches!(
+                        outcome,
+                        AdjudicationOutcome::Fallback {
+                            template: ActionTemplateId::IdleOffDuty,
+                            ..
+                        }
+                    )
+            });
+        let failure_reason =
+            (!passed).then(|| "missing required Slice01 adjudication receipts".into());
 
         OpenWorldVerificationBundle {
             id: format!("verification_{}", self.slice_id),
@@ -560,8 +657,8 @@ impl AiResidentSandbox {
                 final_quest_state: "N/A".into(),
                 failed_step_index: None,
                 failed_step_label: None,
-                failure_reason: None,
-                suggested_fix: None,
+                failure_reason,
+                suggested_fix: (!passed).then(|| "run the full Slice01 playtest".into()),
             },
             goals: vec![],
             evidence: VerificationEvidence {
@@ -713,6 +810,12 @@ impl AiResidentSandbox {
     }
 
     fn record_outcome(&mut self, agent_id: &str, outcome: &AdjudicationOutcome, tick: u64) {
+        let schedule_active = self
+            .schedules
+            .get(agent_id)
+            .is_some_and(|schedule| schedule.decision_at(&self.clock.timestamp()).is_active);
+        self.receipts
+            .push((agent_id.into(), outcome.clone(), schedule_active));
         let line = outcome.evidence_line(agent_id, tick);
         self.agent_events.push(line.clone());
         self.entry_counter = self.entry_counter.saturating_add(1);
@@ -880,5 +983,69 @@ mod tests {
         sandbox.freeze_at(Utc.with_ymd_and_hms(2026, 7, 5, 23, 0, 0).unwrap());
         let closed = sandbox.schedule_driven_intent("merchant_01").unwrap();
         assert_eq!(closed.template, ActionTemplateId::IdleOffHours);
+    }
+    #[test]
+    fn explicit_action_survives_reconcile_and_expires_at_schedule_boundary() {
+        let mut sandbox = AiResidentSandbox::slice01_fixture();
+        sandbox
+            .adjudicate(&ResidentIntent {
+                agent_id: "guard_01".into(),
+                template: ActionTemplateId::HoldPost,
+            })
+            .unwrap();
+        sandbox.reconcile_schedule().unwrap();
+        assert_eq!(
+            sandbox.observe("guard_01").unwrap().active_template,
+            Some(ActionTemplateId::HoldPost)
+        );
+        let count = sandbox.ledger.entries.len();
+        sandbox.reconcile_schedule().unwrap();
+        assert_eq!(sandbox.ledger.entries.len(), count);
+        sandbox.freeze_to_hour(23);
+        assert_eq!(sandbox.observe("guard_01").unwrap().active_template, None);
+        sandbox.reconcile_schedule().unwrap();
+        assert_eq!(
+            sandbox.observe("guard_01").unwrap().active_template,
+            Some(ActionTemplateId::IdleOffDuty)
+        );
+        sandbox.freeze_to_hour(12);
+        sandbox.reconcile_schedule().unwrap();
+        assert_eq!(
+            sandbox.observe("guard_01").unwrap().active_template,
+            Some(ActionTemplateId::PatrolWaypoint)
+        );
+    }
+
+    #[test]
+    fn deny_only_evidence_cannot_pass_slice01() {
+        let mut sandbox = AiResidentSandbox::slice01_fixture();
+        sandbox
+            .adjudicate(&ResidentIntent {
+                agent_id: "merchant_01".into(),
+                template: ActionTemplateId::PatrolWaypoint,
+            })
+            .unwrap();
+        assert_eq!(
+            sandbox.to_verification_bundle().status,
+            VerificationBundleStatus::Failed
+        );
+    }
+    #[test]
+    fn fallback_does_not_bypass_permission_policy() {
+        let mut sandbox = AiResidentSandbox::slice01_fixture();
+        sandbox.freeze_to_hour(23);
+        sandbox
+            .permission_engine
+            .policy
+            .forbidden
+            .push(OperationRisk::Safe);
+        let denied = sandbox
+            .adjudicate(&ResidentIntent {
+                agent_id: "guard_01".into(),
+                template: ActionTemplateId::IdleOffDuty,
+            })
+            .unwrap();
+        assert!(matches!(denied, AdjudicationOutcome::Denied { .. }));
+        assert_eq!(sandbox.observe("guard_01").unwrap().active_template, None);
     }
 }
