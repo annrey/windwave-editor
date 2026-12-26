@@ -56,6 +56,7 @@ make accept-open-world-qa
 
 - Core sandbox 是裁决与账本的唯一状态源。Bevy 不再从日程候选直接推断批准；它投影当前有效的已裁决模板。
 - 更换时钟时只为失效/缺失动作重新裁决；仍有效的显式站岗不被默认巡逻覆盖。
+- 重复加载 fixture 保留原居民实体 ID；Replay 时钟只读取已供给的状态，不增加新裁决。完整冷回放仍待接入。
 - 巡逻位移与 SceneIndex 的 patrol_t 同源，取 WorldClock.sim_time_ms，而非帧时间。冻结或重放同一时刻应得到同一位置。
 - Slice01 VerificationBundle 必须出现营业/巡逻的窗口内允许、窗外拒绝、角色越权拒绝与 off-duty fallback 的真实裁决收据；非空拒绝日志不代表通过。
 
