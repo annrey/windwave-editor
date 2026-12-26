@@ -97,7 +97,7 @@ pub fn spawn_ai_resident_slice01(world: &mut World) {
                 zone_id: "spawn_zone".into(),
             },
             ResidentBehaviorState {
-                template: ActionTemplateId::IdleOffHours.as_str().into(),
+                template: "none".into(),
                 schedule_active: false,
                 window_id: None,
                 shop_open: false,
@@ -118,7 +118,7 @@ pub fn spawn_ai_resident_slice01(world: &mut World) {
                 zone_id: "camp_zone".into(),
             },
             ResidentBehaviorState {
-                template: ActionTemplateId::IdleOffDuty.as_str().into(),
+                template: "none".into(),
                 schedule_active: false,
                 window_id: None,
                 shop_open: false,
