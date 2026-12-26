@@ -3,7 +3,7 @@
 
 ## 概述
 
-经过完整的开发和测试，我们的 **Multica + WindWave 整合** 已经具备了完整的功能！
+本文记录 Multica Bridge 的实现与历史示例，不代表 WindWave 全部功能完成。真实远端 Multica 尚未验收；当前测试状态以实际运行结果为准。
 
 ---
 
@@ -120,10 +120,8 @@ cargo run --example full_integration_test -p multica-bridge
 
 | 指标 | 状态 |
 |------|------|
-| 完整模块数 | 7 |
-| 部分实现模块 | 0 |
-| 仅占位模块 | 0 |
-| 所有功能都是真实实现 | ✅ |
+| 当前实现清单 | 见上表与仓库源码 |
+| 远端真实环境 | 待验收 |
 
 ### 文档状态
 
@@ -141,7 +139,7 @@ cargo run --example full_integration_test -p multica-bridge
 
 ### 1. 运行完整集成测试
 ```bash
-cd /Users/chengyongwei/Library/Mobile\ Documents/com~apple~CloudDocs/gameedit/风浪
+# 从 windwave-editor 仓库根目录运行
 cargo run --example full_integration_test -p multica-bridge
 ```
 
@@ -221,7 +219,7 @@ cargo run --example complete_task_flow -p multica-bridge
 
 ## ✨ 已证实能做到的功能清单
 
-### 核心功能（全部验证通过）
+### 核心功能（源码与历史示例；当前运行结果须重验）
 
 1. ✅ **完整的协议类型** - 支持所有 Multica 消息类型
 2. ✅ **真实 WebSocket 连接** - 使用 tokio-tungstenite
@@ -232,20 +230,17 @@ cargo run --example complete_task_flow -p multica-bridge
 7. ✅ **错误处理** - 完整的错误类型和处理
 8. ✅ **本地服务器** - 测试用 Multica 服务器
 9. ✅ **优雅降级** - 无服务器也能工作
-10. ✅ **完整测试** - 集成测试套件 100% 通过
+10. ✅ **完整测试** - 提供集成测试套件
 
 ### 代码质量
 
-- ✅ 编译通过，无错误
-- ✅ Clippy 检查通过（无严重警告）
-- ✅ 所有示例都能正常运行
-- ✅ 代码架构清晰，模块化设计
+- 当前编译、Clippy、示例状态以实际回归输出为准。
 
 ---
 
 ## 🎯 下一步可以做的事情（可选）
 
-虽然目前的功能已经完整，但还可以继续增强：
+以下能力仍需要继续实现或实际验收：
 
 1. **运行真实的 Multica** - 启动 `cd multica && make selfhost`
 2. **与 agent-core 深度整合** - 使用真实的 Task 类型

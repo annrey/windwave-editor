@@ -1,7 +1,7 @@
 # QA: AiResidentSlice01
 
 > 日期：2026-07-11  
-> 状态：**自动 playtest Passed**（core harness）  
+> 状态：2026-07-11 历史自动 playtest Passed（core harness）；以下为当前回归入口，实际结果以运行输出为准。
 > PRD：`docs/prd/ai-resident-sandbox.md`  
 > 前置：OpenWorldSlice01 主窗口 framebuffer 已 Passed（`make accept-open-world-qa`）
 
@@ -18,8 +18,7 @@
 ## 自动验收（必跑）
 
 ```bash
-# 推荐：固定 target dir，避免 iCloud 路径下编译慢
-export CARGO_TARGET_DIR=/private/tmp/windwave-target
+# 从仓库根目录执行；默认 target/ 即可，也可以指定独立本地 target 目录。
 
 # Core harness（PRD §5 成功标准 1–5、7）
 cargo test -p agent-core ai_resident -- --nocapture
@@ -51,7 +50,14 @@ make accept-open-world-qa
 2. 加载 OpenWorldSlice01  
 3. 若已挂 `AiResidentPlugin` 并 spawn 居民：冻结时钟到 12:00 看商人 `shop_open`；到 23:00 应变为 idle；营地侧 guard 在巡逻窗口应在两 waypoint 间移动  
 
-当前自动证据以 core + headless Bevy smoke 为准。
+当前自动证据以 core + headless Bevy smoke 为准。主程序尚未接入 AiResidentPlugin / 居民生成入口，不能将桥接测试视为实际主窗口验收。
+
+### Resident authority contract（2026-12-26）
+
+- Core sandbox 是裁决与账本的唯一状态源。Bevy 不再从日程候选直接推断批准；它投影当前有效的已裁决模板。
+- 更换时钟时只为失效/缺失动作重新裁决；仍有效的显式站岗不被默认巡逻覆盖。
+- 巡逻位移与 SceneIndex 的 patrol_t 同源，取 WorldClock.sim_time_ms，而非帧时间。冻结或重放同一时刻应得到同一位置。
+- Slice01 VerificationBundle 必须出现营业/巡逻的窗口内允许、窗外拒绝、角色越权拒绝与 off-duty fallback 的真实裁决收据；非空拒绝日志不代表通过。
 
 ## 证据字段
 
